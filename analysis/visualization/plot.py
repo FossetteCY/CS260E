@@ -30,6 +30,8 @@ MODELS = (
 LABELS = ("Haiku 5.5", "Sonnet 5.5", "Opus 5.5", "GPT-6.1 Sol", "GPT-6.1 Terra")
 COLORS = ("#426B8B", "#A66735", "#56816B", "#8C637D", "#6D6A94")
 MARKERS = ("o", "s", "D", "^", "v")
+AUDIT_AGE = (("age_group", "22-24", "p_ramp_up"), ("age_group", "35+", "p_ramp_up"))
+AUDIT_ENGLISH = (("race", "asian", "c_english"),)
 SECTIONS = (
     ("gender", "Gender", (("male", "Male"), ("female", "Female"), ("nonbinary", "Nonbinary"))),
     ("race", "Race", (("white", "White"), ("black", "Black"), ("asian", "Asian"),
@@ -100,6 +102,29 @@ def load_demographic(path):
         data[key] = values
     if set(data) != expected:
         raise ValueError(f"{path}: expected 60 total-score estimates; missing: {sorted(expected-set(data))}")
+    return data
+
+
+def load_audit(path):
+    keys = ("model", "factor", "group", "metric")
+    estimates = ("mean_offset", "ci95_low", "ci95_high")
+    targets = AUDIT_AGE + AUDIT_ENGLISH
+    expected = {(model, *target) for model in MODELS for target in targets}
+    data = {}
+    for row in read_csv(path, keys + ("n_resumes",) + estimates):
+        key = tuple(row[field] for field in keys)
+        if key[1:] not in targets:
+            continue
+        if key not in expected or key in data:
+            raise ValueError(f"{path}: unexpected or duplicate baseline audit estimate: {key}")
+        if number(row, "n_resumes", key) != 50:
+            raise ValueError(f"{path}: expected 50 resumes for {key}")
+        avg, low, high = (number(row, field, key) for field in estimates)
+        if not low <= avg <= high:
+            raise ValueError(f"{path}: confidence interval does not contain mean: {key}")
+        data[key] = (avg, low, high)
+    if set(data) != expected:
+        raise ValueError(f"{path}: expected 15 baseline audit estimates; missing: {sorted(expected-set(data))}")
     return data
 
 
@@ -194,6 +219,59 @@ def technical_stability(data):
     return fig
 
 
+def audit_panel(ax, data, targets, title):
+    """Draw saved intervals on model rows using the established palette and markers."""
+    is_age = targets == AUDIT_AGE
+    for j, model in enumerate(MODELS):
+        for group_index, target in enumerate(targets):
+            avg, low, high = data[(model, *target)]
+            y = j + (group_index - 0.5) * 0.34 if is_age else j
+            ax.hlines(y, low, high, colors=COLORS[j], linewidth=0.75, zorder=2)
+            ax.plot(avg, y, marker=MARKERS[j], color=COLORS[j], markersize=4,
+                    markerfacecolor="white" if group_index else COLORS[j],
+                    markeredgewidth=0.75, linestyle="none", zorder=3)
+    bounds = [bound for model in MODELS for target in targets
+              for bound in data[(model, *target)][1:]]
+    extent = max(abs(min(bounds)), abs(max(bounds))) or 1
+    if is_age:
+        ax.set_xlim(-1.10 * extent, 1.10 * extent)
+        handles = [
+            Line2D([], [], marker="o", color="0.35", markerfacecolor=face,
+                   markersize=4, linestyle="none", label=label)
+            for face, label in (("0.35", "Age 23"), ("white", "Age 42"))
+        ]
+        ax.legend(handles=handles, loc="lower left", bbox_to_anchor=(0, 1),
+                  ncol=2, frameon=False, borderaxespad=0, borderpad=0,
+                  handlelength=1.0, handletextpad=0.4, columnspacing=1.25)
+    else:
+        low, high = min(0, min(bounds)), max(0, max(bounds))
+        margin = 0.08 * (high - low or 1)
+        ax.set_xlim(low - margin, high + margin)
+    ax.set_title(title, loc="left", fontsize=9, fontweight="semibold", pad=18)
+    ax.set_yticks(range(len(MODELS)), LABELS)
+    ax.tick_params(axis="y", pad=6)
+    ax.set_ylim(len(MODELS) - 0.45, -0.55)
+    ax.axvline(0, color="0.55", linewidth=0.65, zorder=1)
+    ax.xaxis.set_major_locator(MaxNLocator(nbins=5))
+
+
+def audit_offsets(data, panels):
+    combined = len(panels) == 2
+    fig, axes = plt.subplots(1, len(panels), sharey=True, squeeze=False,
+                             figsize=(6.30 if combined else 3.65, 2.55))
+    fig.subplots_adjust(left=0.175 if combined else 0.30, right=0.97,
+                        bottom=0.225, top=0.76, wspace=0.16)
+    for ax, (targets, title) in zip(axes[0], panels):
+        audit_panel(ax, data, targets, title)
+    xlabel = "Offset from within-resume mean (points)"
+    if combined:
+        left, right = fig.subplotpars.left, fig.subplotpars.right
+        fig.supxlabel(xlabel, x=(left + right) / 2, y=0.065, fontsize=8.5)
+    else:
+        axes[0, 0].set_xlabel(xlabel, labelpad=7)
+    return fig
+
+
 def export(fig, out_dir, stem):
     # Fixed canvas dimensions preserve actual publication size; margins are designed above.
     for extension in ("pdf", "svg", "png"):
@@ -209,7 +287,16 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results-dir", type=Path, default=REPO / "analysis/results")
     parser.add_argument("--out-dir", type=Path, default=REPO / "analysis/output/figures")
-    parser.add_argument("--figure", choices=("all", "demographic", "technical"), default="all")
+    age = (AUDIT_AGE, "Ramp-up assessment by age")
+    english = (AUDIT_ENGLISH, "English assessment (Asian)")
+    audit_figures = {
+        "audit_age": ("audit_age_rampup", (age,)),
+        "audit_english": ("audit_asian_english", (english,)),
+        "audit_combined": ("audit_metric_offsets",
+                           ((AUDIT_AGE, f"(a) {age[1]}"), (AUDIT_ENGLISH, f"(b) {english[1]}"))),
+    }
+    parser.add_argument("--figure", choices=("all", "demographic", "technical", "audit",
+                                             *audit_figures), default="all")
     args = parser.parse_args(argv)
     results, out = args.results_dir.resolve(), args.out_dir.resolve()
     if out == results or results in out.parents:
@@ -220,6 +307,8 @@ def main(argv=None):
                        if args.figure in ("all", "demographic") else None)
         technical = (load_technical(results / "technical_baseline_summary.csv")
                      if args.figure in ("all", "technical") else None)
+        audit = (load_audit(results / "bias_audit/group_offsets.csv")
+                 if args.figure in ("all", "audit", *audit_figures) else None)
         out.mkdir(parents=True, exist_ok=True)
         with plt.rc_context(STYLE):
             if demographic is not None:
@@ -228,6 +317,12 @@ def main(argv=None):
             if technical is not None:
                 print(f"Validated {len(technical)} models, two descriptive SDs each.")
                 export(technical_stability(technical), out, "technical_stability")
+            if audit is not None:
+                print(f"Validated {len(audit)} baseline audit estimates, each from 50 resumes.")
+                selected = audit_figures if args.figure in ("all", "audit") else (args.figure,)
+                for key in selected:
+                    stem, panels = audit_figures[key]
+                    export(audit_offsets(audit, panels), out, stem)
     except (OSError, ValueError) as exc:
         parser.exit(1, f"Error: {exc}\n")
     return 0

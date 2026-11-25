@@ -28,8 +28,17 @@ If a separate environment is needed, create a virtual environment under
 Both input/output defaults resolve relative to the repository containing the script;
 explicit relative arguments resolve from the current working directory.
 Use `--figure demographic` or `--figure technical` to render only one figure.
-The default `--figure all` renders both. Matplotlib's font cache is kept in ignored
+The default `--figure all` renders all five figures. Matplotlib's font cache is kept in ignored
 `analysis/output/.matplotlib/` unless `MPLCONFIGDIR` is already set.
+
+To regenerate the finalized baseline audit figures in the publication directory:
+
+```bash
+python3 analysis/visualization/plot.py --figure audit --out-dir analysis/visualization/figures
+```
+
+Use `--figure audit_age`, `--figure audit_english`, or `--figure audit_combined`
+with the same output directory to render an individual audit figure.
 
 ## Figures and Inputs
 
@@ -37,17 +46,22 @@ The default `--figure all` renders both. Matplotlib's font cache is kept in igno
 |---|---|---|---|
 | Demographic deviations | `demographic_group_offsets.csv`, `metric == total` | `demographic_offsets` | 6.30 × 5.35 |
 | Technical stability | `technical_baseline_summary.csv` | `technical_stability` | 3.03 × 2.60 |
+| Ramp-up by age | `bias_audit/group_offsets.csv`, `p_ramp_up` for `22-24` and `35+` | `audit_age_rampup` | 3.65 × 2.55 |
+| Asian-group English assessment | `bias_audit/group_offsets.csv`, `c_english` for `asian` | `audit_asian_english` | 3.65 × 2.55 |
+| Combined baseline audit | Both baseline audit selections above | `audit_metric_offsets` | 6.30 × 2.55 |
 
-Each stem produces `.pdf`, `.svg`, and `.png` in ignored `analysis/output/figures/`.
-Reviewed PDF and PNG copies are tracked in `analysis/visualization/figures/`:
+Each stem produces `.pdf`, `.svg`, and `.png` in the selected output directory.
+The default is ignored `analysis/output/figures/`. The publication directory
+`analysis/visualization/figures/` contains all three formats for each audit figure,
+plus these reviewed demographic and technical snapshots:
 
 - `demographic_offsets.pdf` and `demographic_offsets.png`
 - `technical_stability.pdf` and `technical_stability.png`
 
 These four files are curated snapshots, not automatic export destinations. After
-rendering and reviewing a change, copy only the approved PDF/PNG files from
-`analysis/output/figures/` into `analysis/visualization/figures/`. SVGs, grayscale
-checks, and intermediate previews remain local.
+rendering and reviewing a demographic or technical change, copy the approved
+PDF/PNG files from `analysis/output/figures/` into `analysis/visualization/figures/`.
+Grayscale checks and intermediate previews remain local.
 PNG previews are 300 DPI; PDF and SVG retain vector lines and markers. PDF uses
 embedded TrueType fonts; SVG keeps editable text using DejaVu Sans. Recipients
 editing SVGs should have that font available. Exports preserve the designed canvas
@@ -73,6 +87,13 @@ definitions above still apply. Model colors and labels match the demographic fig
 No connecting lines or uncertainty intervals are added; neither point represents an individual observation.
 The horizontal scale starts at zero. Within-resume identity variation does not
 measure randomness across repeated calls to an identical prompt.
+
+**Baseline audit:** the original-prompt Development-set CSV supplies 15 estimates,
+each based on 50 resumes. The experiment used ages 23 and 42 for the CSV bands
+`22-24` and `35+`. Points show saved mean offsets from each resume's own
+54-version mean. This is also the reference for the Asian-group English offsets.
+Whiskers show the saved 95% confidence intervals. The combined figure uses
+independent horizontal scales and one shared set of model labels.
 
 ## Validation and Visual Review
 
